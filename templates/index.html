@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Energy Dashboard</title>
+    
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <!-- Socket.IO -->
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --card-bg: #1e293b;
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --accent: #3b82f6;
+            --danger: #ef4444;
+            --success: #10b981;
+            --glass-bg: rgba(30, 41, 59, 0.7);
+            --glass-border: rgba(255, 255, 255, 0.05);
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-primary);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        h2 {
+            font-weight: 600;
+            color: var(--text-primary);
+            margin-bottom: 30px;
+            text-align: center;
+        }
+
+        .dashboard-container {
+            width: 100%;
+            max-width: 1200px;
+            display: grid;
+            gap: 20px;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            margin-bottom: 20px;
+        }
+
+        .metric-card {
+            background: var(--glass-bg);
+            backdrop-filter: blur(10px);
+            border: 1px solid var(--glass-border);
+            border-radius: 16px;
+            padding: 24px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            transition: transform 0.2s ease;
+        }
+        
+        .metric-card:hover {
+            transform: translateY(-5px);
+        }
+
+        .metric-title {
+            font-size: 0.9rem;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            margin-bottom: 10px;
+            font-weight: 600;
+        }
+
+        .metric-value {
+            font-size: 2.5rem;
+            font-weight: 600;
+            display: flex;
+            align-items: baseline;
+            gap: 5px;
+        }
+
+        .metric-unit {
+            font-size: 1.2rem;
+            color: var(--text-secondary);
+            font-weight: 400;
+        }
+
+        .chart-container {
+            width: 100%;
+            max-width: 1200px;
+            background: var(--glass-bg);
+            backdrop-filter: blur(10px);
+            border: 1px solid var(--glass-border);
+            border-radius: 16px;
+            padding: 24px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            box-sizing: border-box;
+        }
+
+        /* Pulse Animation for Connection Status */
+        .status-indicator {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 20px;
+            padding: 8px 16px;
+            background: var(--card-bg);
+            border-radius: 20px;
+            font-size: 0.9rem;
+        }
+
+        .dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background-color: var(--danger);
+        }
+        
+        .dot.connected {
+            background-color: var(--success);
+            box-shadow: 0 0 10px var(--success);
+        }
+        
+        /* Metric specific colors */
+        #voltage-val { color: #8b5cf6; } /* Purple */
+        #current-val { color: #f59e0b; } /* Amber */
+        #power-val { color: #10b981; }   /* Emerald */
+
+    </style>
+</head>
+<body>
+
+    <div class="status-indicator">
+        <div class="dot" id="connection-dot"></div>
+        <span id="connection-text">Disconnected</span>
+    </div>
+
+    <h2>⚡ Smart Energy Monitoring Dashboard</h2>
+
+    <div class="dashboard-container">
+        <div class="metric-card">
+            <div class="metric-title">Voltage</div>
+            <div class="metric-value">
+                <span id="voltage-val">--</span><span class="metric-unit">V</span>
+            </div>
+        </div>
+        <div class="metric-card">
+            <div class="metric-title">Current</div>
+            <div class="metric-value">
+                <span id="current-val">--</span><span class="metric-unit">A</span>
+            </div>
+        </div>
+        <div class="metric-card">
+            <div class="metric-title">Power</div>
+            <div class="metric-value">
+                <span id="power-val">--</span><span class="metric-unit">W</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="chart-container">
+        <canvas id="powerChart"></canvas>
+    </div>
+
+    <script>
+        // DOM Elements
+        const voltageEl = document.getElementById('voltage-val');
+        const currentEl = document.getElementById('current-val');
+        const powerEl = document.getElementById('power-val');
+        const dotEl = document.getElementById('connection-dot');
+        const statusEl = document.getElementById('connection-text');
+
+        // Chart Initialization
+        const ctx = document.getElementById('powerChart').getContext('2d');
+        
+        let labels = [];
+        let powerData = [];
+
+        // Gradient for chart line
+        const gradient = ctx.createLinearGradient(0, 0, 0, 400);
+        gradient.addColorStop(0, 'rgba(16, 185, 129, 0.5)'); // Emerald transparent
+        gradient.addColorStop(1, 'rgba(16, 185, 129, 0.0)');
+
+        const chart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: 'Active Power (Watts)',
+                    data: powerData,
+                    borderColor: '#10b981', // Emerald
+                    backgroundColor: gradient,
+                    borderWidth: 3,
+                    pointBackgroundColor: '#1e293b',
+                    pointBorderColor: '#10b981',
+                    pointBorderWidth: 2,
+                    pointRadius: 4,
+                    fill: true,
+                    tension: 0.4 // Soft curves
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: {
+                    duration: 400,
+                    easing: 'easeOutQuart'
+                },
+                scales: {
+                    x: {
+                        grid: {
+                            color: 'rgba(255, 255, 255, 0.05)',
+                            borderColor: 'transparent'
+                        },
+                        ticks: { color: '#94a3b8' }
+                    },
+                    y: {
+                        grid: {
+                            color: 'rgba(255, 255, 255, 0.05)',
+                            borderColor: 'transparent'
+                        },
+                        ticks: { color: '#94a3b8' },
+                        suggestedMin: 0
+                    }
+                },
+                plugins: {
+                    legend: {
+                        labels: {
+                            color: '#94a3b8',
+                            font: { family: 'Inter' }
+                        }
+                    }
+                }
+            }
+        });
+
+        // Set fixed height for canvas wrapper
+        document.getElementById('powerChart').parentNode.style.height = '400px';
+
+        // Socket.IO Setup
+        const socket = io();
+
+        socket.on('connect', () => {
+            console.log("✅ Connected to server");
+            dotEl.classList.add('connected');
+            statusEl.innerText = 'Live Feed Active';
+            statusEl.style.color = 'var(--success)';
+        });
+
+        socket.on('disconnect', () => {
+            console.log("❌ Disconnected from server");
+            dotEl.classList.remove('connected');
+            statusEl.innerText = 'Connection Lost';
+            statusEl.style.color = 'var(--danger)';
+        });
+
+        socket.on('new_data', function(data) {
+            console.log("📡 Received:", data);
+
+            // Update UI Cards smoothly
+            voltageEl.innerText = data.voltage.toFixed(2);
+            currentEl.innerText = data.current.toFixed(2);
+            powerEl.innerText = data.power.toFixed(2);
+
+            // Update Chart
+            const time = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute:'2-digit', second:'2-digit' });
+
+            labels.push(time);
+            powerData.push(data.power);
+
+            // Keep max 20 points
+            if (labels.length > 20) {
+                labels.shift();
+                powerData.shift();
+            }
+
+            chart.update();
+        });
+    </script>
+
+</body>
+</html>
